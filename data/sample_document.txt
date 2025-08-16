@@ -1,0 +1,35 @@
+# Introduction to RAG (Retrieval-Augmented Generation)
+
+RAG is a powerful technique that combines the strengths of retrieval-based and generation-based approaches for natural language processing tasks.
+
+## How RAG Works
+
+1. **Document Indexing**: Documents are split into chunks and converted to vector embeddings
+2. **Query Processing**: User queries are also converted to vector embeddings
+3. **Retrieval**: Similar document chunks are retrieved using vector similarity search
+4. **Generation**: Retrieved context is fed to a language model to generate the final answer
+
+## Benefits of RAG
+
+- **Up-to-date Information**: Can access current information beyond the LLM's training data
+- **Domain-specific Knowledge**: Can work with private or specialized documents
+- **Reduced Hallucination**: Grounds responses in actual source material
+- **Transparency**: Can show which sources were used for the answer
+
+## Vector Databases
+
+Vector databases are specialized databases designed to store and query high-dimensional vectors efficiently. Popular options include:
+
+- ChromaDB: Open-source, easy to use
+- Pinecone: Managed vector database service
+- Weaviate: Open-source with GraphQL API
+- Qdrant: High-performance vector search engine
+
+## Applications
+
+RAG is commonly used for:
+- Document Q&A systems
+- Customer support chatbots
+- Knowledge base search
+- Research assistance tools
+- Code documentation helpers
