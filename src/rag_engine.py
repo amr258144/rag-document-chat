@@ -1,4 +1,4 @@
-"""RAG engine with fallback search-only mode."""
+"""RAG engine with focused answer extraction."""
 
 from typing import Optional, List
 from langchain_community.llms import OpenAI
@@ -8,10 +8,11 @@ from langchain.prompts import PromptTemplate
 from langchain.schema import Document
 from src.vector_store import VectorStore
 import os
+import re
 
 
 class RAGEngine:
-    """Main RAG engine for question answering."""
+    """Main RAG engine with improved answer extraction."""
     
     def __init__(self, vector_store: VectorStore, use_openai: bool = False):
         self.vector_store = vector_store
@@ -19,7 +20,7 @@ class RAGEngine:
         self.qa_chain = None
         self.llm = None
         
-        # Check for valid API key (CHANGED: Better validation)
+        # Check for valid API key
         api_key = os.getenv("OPENAI_API_KEY")
         if api_key and api_key.startswith("sk-") and len(api_key) > 20:
             print("🤖 Using OpenAI GPT-3.5-turbo for responses...")
@@ -64,40 +65,109 @@ class RAGEngine:
             return_source_documents=True
         )
     
+    def extract_relevant_content(self, text: str, question: str, max_length: int = 300) -> str:
+        """Extract most relevant content from text based on question."""
+        
+        # Extract key terms from question
+        question_lower = question.lower()
+        
+        # Remove common stop words and extract meaningful terms
+        stop_words = {'what', 'how', 'why', 'when', 'where', 'who', 'is', 'are', 'the', 'a', 'an', 'and', 'or', 'but'}
+        question_words = [word for word in re.findall(r'\b\w+\b', question_lower) 
+                         if word not in stop_words and len(word) > 2]
+        
+        # Split text into sentences
+        sentences = re.split(r'[.!?]+', text)
+        sentences = [s.strip() for s in sentences if len(s.strip()) > 10]
+        
+        if not sentences:
+            return text[:max_length] + "..." if len(text) > max_length else text
+        
+        # Score sentences based on keyword matches
+        scored_sentences = []
+        for sentence in sentences:
+            sentence_lower = sentence.lower()
+            score = 0
+            
+            # Count keyword matches
+            for word in question_words:
+                if word in sentence_lower:
+                    score += 1
+            
+            # Bonus for exact phrase matches
+            if len(question_words) > 1:
+                for i in range(len(question_words) - 1):
+                    phrase = f"{question_words[i]} {question_words[i+1]}"
+                    if phrase in sentence_lower:
+                        score += 2
+            
+            if score > 0:
+                scored_sentences.append((score, sentence))
+        
+        if not scored_sentences:
+            # If no keyword matches, return first few sentences
+            result = '. '.join(sentences[:2])
+            return result[:max_length] + "..." if len(result) > max_length else result
+        
+        # Sort by score and build response
+        scored_sentences.sort(reverse=True, key=lambda x: x[0])
+        
+        result = ""
+        for score, sentence in scored_sentences:
+            if len(result + sentence) <= max_length:
+                result += sentence + ". "
+            else:
+                break
+        
+        return result.strip() if result else text[:max_length] + "..."
+    
     def ask(self, question: str) -> dict:
         """Ask a question and get an answer with sources."""
-        # CHANGED: Auto-fallback to search-only if no LLM
         if self.llm:
             if not self.qa_chain:
                 self.setup_qa_chain()
             result = self.qa_chain({"query": question})
             return {
                 "answer": result["result"],
-                "sources": [doc.page_content[:200] + "..." for doc in result["source_documents"]]
+                "sources": [doc.page_content[:150] + "..." for doc in result["source_documents"]]
             }
         else:
             return self.search_only(question)
     
     def search_only(self, question: str) -> dict:
-        """Search for relevant documents without LLM generation."""
-        # NEW METHOD: Works without OpenAI API
-        print("🔍 Searching documents (no AI generation)...")
-        relevant_docs = self.vector_store.search(question, k=3)
+        """Search for relevant documents with focused content extraction."""
+        print("🔍 Searching documents (focused extraction)...")
+        relevant_docs = self.vector_store.search(question, k=5)  # Get more docs for better selection
         
         if not relevant_docs:
             return {
-                "answer": "No relevant documents found for your question.",
+                "answer": "❌ No relevant documents found for your question.",
                 "sources": []
             }
         
-        # Format the search results nicely
-        answer_parts = ["📄 Here are the most relevant sections from your documents:\n"]
+        # Extract focused content from each document
+        focused_answers = []
+        seen_content = set()  # Avoid duplicates
         
-        for i, doc in enumerate(relevant_docs, 1):
-            content = doc.page_content.strip()
-            answer_parts.append(f"**Section {i}:**\n{content}\n")
+        for i, doc in enumerate(relevant_docs):
+            relevant_excerpt = self.extract_relevant_content(doc.page_content, question)
+            
+            # Skip if we've seen very similar content
+            excerpt_key = relevant_excerpt[:100].lower()
+            if excerpt_key not in seen_content:
+                seen_content.add(excerpt_key)
+                focused_answers.append(f"**📄 Source {len(focused_answers) + 1}:** {relevant_excerpt}")
+        
+        if not focused_answers:
+            return {
+                "answer": "❌ Could not extract relevant information for your question.",
+                "sources": [doc.page_content[:150] + "..." for doc in relevant_docs[:3]]
+            }
+        
+        # Combine focused answers
+        answer = "🎯 **Focused answers from your documents:**\n\n" + "\n\n".join(focused_answers[:3])
         
         return {
-            "answer": "\n".join(answer_parts),
-            "sources": [doc.page_content[:200] + "..." for doc in relevant_docs]
+            "answer": answer,
+            "sources": [doc.page_content[:150] + "..." for doc in relevant_docs[:len(focused_answers)]]
         }
